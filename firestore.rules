@@ -1,0 +1,877 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Helpers
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSchoolDoc(data) {
+      return data.schoolId is string && data.schoolId == 'al-furkhan-galewela';
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedEmail() && request.auth.token.email == 'ahsannuha123@gmail.com';
+    }
+
+    function hasUserProfile() {
+      return isVerifiedEmail() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userProfile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveSchoolUser() {
+      return isBootstrappedAdmin() || (
+        hasUserProfile() && userProfile().status == 'Active'
+      );
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        hasUserProfile() &&
+        userProfile().status == 'Active' &&
+        (userProfile().role == 'Super Administrator' || userProfile().role == 'Principal')
+      );
+    }
+
+    function isAcademicLeader() {
+      return isAdmin() || (
+        hasUserProfile() &&
+        userProfile().status == 'Active' &&
+        (userProfile().role == 'Vice Principal' || userProfile().role == 'Section Head')
+      );
+    }
+
+    function isAccountant() {
+      return isAdmin() || (
+        hasUserProfile() &&
+        userProfile().status == 'Active' &&
+        userProfile().role == 'Accountant'
+      );
+    }
+
+    function isLibrarian() {
+      return isAdmin() || (
+        hasUserProfile() &&
+        userProfile().status == 'Active' &&
+        userProfile().role == 'Librarian'
+      );
+    }
+
+    function validStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function validOptStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function validOptNum(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function validStrList(listVal, maxItems) {
+      return listVal is list && listVal.size() <= maxItems && (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    // Entity Validators
+    function isValidUser(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'schoolId'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'role', 'status', 'assignedClasses', 'schoolId', 'createdAt', 'updatedAt'])
+        && validStr(data.uid, 1, 128)
+        && validStr(data.email, 3, 200)
+        && validStr(data.displayName, 1, 160)
+        && validOptStr(data, 'photoURL', 2000)
+        && data.role in ['Super Administrator', 'Principal', 'Vice Principal', 'Section Head', 'Teacher', 'Accountant', 'Librarian', 'Administrative Staff']
+        && data.status in ['Active', 'Suspended', 'Pending']
+        && (!('assignedClasses' in data) || validStrList(data.assignedClasses, 50))
+        && validOptStr(data, 'createdAt', 64)
+        && validOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidRolePermission(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['role', 'modules', 'schoolId'])
+        && data.keys().hasOnly(['id', 'role', 'modules', 'canApproveScans', 'canManageFinance', 'canManageUsers', 'schoolId', 'updatedAt'])
+        && validOptStr(data, 'id', 128)
+        && validStr(data.role, 2, 80)
+        && validStrList(data.modules, 30)
+        && (!('canApproveScans' in data) || data.canApproveScans is bool)
+        && (!('canManageFinance' in data) || data.canManageFinance is bool)
+        && (!('canManageUsers' in data) || data.canManageUsers is bool)
+        && validOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidSchoolSettings(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'schoolName'])
+        && data.keys().hasOnly([
+          'schoolId', 'schoolName', 'subtitle', 'address', 'telephone', 'email',
+          'website', 'principalName', 'schoolCode', 'activeAcademicYear',
+          'workingDays', 'openingDate', 'logoDataUrl', 'transportEnabled',
+          'passMark', 'gradingScale', 'attendanceSymbols', 'updatedAt'
+        ])
+        && validStr(data.schoolName, 1, 200)
+        && validOptStr(data, 'subtitle', 200)
+        && validOptStr(data, 'address', 300)
+        && validOptStr(data, 'telephone', 60)
+        && validOptStr(data, 'email', 160)
+        && validOptStr(data, 'website', 200)
+        && validOptStr(data, 'principalName', 160)
+        && validOptStr(data, 'schoolCode', 60)
+        && validOptStr(data, 'activeAcademicYear', 60)
+        && (!('workingDays' in data) || validStrList(data.workingDays, 7))
+        && validOptStr(data, 'openingDate', 40)
+        && validOptStr(data, 'logoDataUrl', 400000)
+        && (!('transportEnabled' in data) || data.transportEnabled is bool)
+        && validOptNum(data, 'passMark', 0, 100)
+        && (!('gradingScale' in data) || (data.gradingScale is list && data.gradingScale.size() <= 15))
+        && (!('attendanceSymbols' in data) || (data.attendanceSymbols is list && data.attendanceSymbols.size() <= 20))
+        && validOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidThemeSettings(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'presetName', 'mode'])
+        && data.keys().hasOnly([
+          'schoolId', 'presetName', 'mode', 'colors', 'sidebarMode', 'sidebarStyle',
+          'density', 'cardStyle', 'borderRadius', 'fontHeading', 'fontBody',
+          'headingSize', 'bodySize', 'fontWeight', 'iconSize', 'iconStyle',
+          'iconColor', 'navIcons', 'chartStyle', 'updatedAt'
+        ])
+        && validStr(data.presetName, 1, 64)
+        && data.mode in ['light', 'dark', 'system']
+        && (!('colors' in data) || data.colors is map)
+        && (!('sidebarMode' in data) || data.sidebarMode in ['expanded', 'collapsed', 'icon-only'])
+        && (!('sidebarStyle' in data) || data.sidebarStyle in ['solid', 'tinted', 'bordered'])
+        && (!('density' in data) || data.density in ['compact', 'comfortable', 'spacious'])
+        && (!('cardStyle' in data) || data.cardStyle in ['rounded', 'square', 'shadow', 'minimal'])
+        && validOptNum(data, 'borderRadius', 0, 32)
+        && validOptStr(data, 'fontHeading', 80)
+        && validOptStr(data, 'fontBody', 80)
+        && validOptStr(data, 'headingSize', 20)
+        && validOptStr(data, 'bodySize', 20)
+        && validOptStr(data, 'fontWeight', 20)
+        && validOptStr(data, 'iconSize', 20)
+        && validOptStr(data, 'iconStyle', 20)
+        && validOptStr(data, 'iconColor', 30)
+        && (!('navIcons' in data) || data.navIcons is map)
+        && validOptStr(data, 'chartStyle', 30)
+        && validOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidUserPreference(data) {
+      return data.keys().hasAll(['uid'])
+        && data.keys().hasOnly(['uid', 'widgetOrder', 'hiddenWidgets', 'updatedAt'])
+        && validStr(data.uid, 1, 128)
+        && (!('widgetOrder' in data) || validStrList(data.widgetOrder, 20))
+        && (!('hiddenWidgets' in data) || validStrList(data.hiddenWidgets, 20))
+        && validOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidStudent(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'admissionNumber', 'fullName', 'gender', 'grade', 'className', 'status'])
+        && data.keys().hasOnly([
+          'schoolId', 'admissionNumber', 'fullName', 'nameWithInitials', 'dateOfBirth',
+          'gender', 'address', 'contactNumber', 'email', 'nationality', 'admissionDate',
+          'academicYear', 'grade', 'className', 'section', 'classTeacher', 'previousSchool',
+          'status', 'fatherName', 'motherName', 'guardianName', 'guardianRelationship',
+          'guardianPhone', 'guardianEmail', 'guardianAddress', 'emergencyContact',
+          'medicalNotes', 'supportNotes', 'photoUrl', 'createdAt', 'updatedAt'
+        ])
+        && validStr(data.admissionNumber, 1, 40)
+        && validStr(data.fullName, 1, 160)
+        && validOptStr(data, 'nameWithInitials', 120)
+        && validOptStr(data, 'dateOfBirth', 30)
+        && data.gender in ['Male', 'Female']
+        && validOptStr(data, 'address', 300)
+        && validOptStr(data, 'contactNumber', 40)
+        && validOptStr(data, 'email', 160)
+        && validOptStr(data, 'nationality', 60)
+        && validOptStr(data, 'admissionDate', 30)
+        && validOptStr(data, 'academicYear', 40)
+        && validStr(data.grade, 1, 40)
+        && validStr(data.className, 1, 40)
+        && validOptStr(data, 'section', 40)
+        && validOptStr(data, 'classTeacher', 120)
+        && validOptStr(data, 'previousSchool', 160)
+        && data.status in ['Active', 'Archived', 'Transferred', 'Graduated']
+        && validOptStr(data, 'fatherName', 160)
+        && validOptStr(data, 'motherName', 160)
+        && validOptStr(data, 'guardianName', 160)
+        && validOptStr(data, 'guardianRelationship', 60)
+        && validOptStr(data, 'guardianPhone', 40)
+        && validOptStr(data, 'guardianEmail', 160)
+        && validOptStr(data, 'guardianAddress', 300)
+        && validOptStr(data, 'emergencyContact', 160)
+        && validOptStr(data, 'medicalNotes', 600)
+        && validOptStr(data, 'supportNotes', 600)
+        && validOptStr(data, 'photoUrl', 300000)
+        && validOptStr(data, 'createdAt', 64)
+        && validOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidTeacher(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'employeeId', 'fullName', 'status'])
+        && data.keys().hasOnly([
+          'schoolId', 'employeeId', 'fullName', 'dateOfBirth', 'gender', 'address',
+          'contactNumber', 'email', 'qualifications', 'specialization', 'joiningDate',
+          'status', 'assignedClasses', 'assignedSubjects', 'photoUrl', 'createdAt', 'updatedAt'
+        ])
+        && validStr(data.employeeId, 1, 40)
+        && validStr(data.fullName, 1, 160)
+        && validOptStr(data, 'dateOfBirth', 30)
+        && (!('gender' in data) || data.gender in ['Male', 'Female'])
+        && validOptStr(data, 'address', 300)
+        && validOptStr(data, 'contactNumber', 40)
+        && validOptStr(data, 'email', 160)
+        && validOptStr(data, 'qualifications', 240)
+        && validOptStr(data, 'specialization', 160)
+        && validOptStr(data, 'joiningDate', 30)
+        && data.status in ['Active', 'On Leave', 'Resigned', 'Retired']
+        && (!('assignedClasses' in data) || validStrList(data.assignedClasses, 40))
+        && (!('assignedSubjects' in data) || validStrList(data.assignedSubjects, 40))
+        && validOptStr(data, 'photoUrl', 300000)
+        && validOptStr(data, 'createdAt', 64)
+        && validOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidStaff(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'employeeId', 'fullName', 'designation', 'status'])
+        && data.keys().hasOnly(['schoolId', 'employeeId', 'fullName', 'designation', 'department', 'contactNumber', 'email', 'joiningDate', 'status', 'createdAt'])
+        && validStr(data.employeeId, 1, 40)
+        && validStr(data.fullName, 1, 160)
+        && validStr(data.designation, 1, 120)
+        && validOptStr(data, 'department', 120)
+        && validOptStr(data, 'contactNumber', 40)
+        && validOptStr(data, 'email', 160)
+        && validOptStr(data, 'joiningDate', 30)
+        && data.status in ['Active', 'On Leave', 'Resigned']
+        && validOptStr(data, 'createdAt', 64);
+    }
+
+    function isValidParent(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'fullName', 'contactNumber'])
+        && data.keys().hasOnly(['schoolId', 'fullName', 'relationship', 'contactNumber', 'email', 'address', 'emergencyContact', 'linkedStudentIds', 'communicationHistory', 'createdAt'])
+        && validStr(data.fullName, 1, 160)
+        && validOptStr(data, 'relationship', 60)
+        && validStr(data.contactNumber, 1, 40)
+        && validOptStr(data, 'email', 160)
+        && validOptStr(data, 'address', 300)
+        && validOptStr(data, 'emergencyContact', 160)
+        && (!('linkedStudentIds' in data) || validStrList(data.linkedStudentIds, 20))
+        && (!('communicationHistory' in data) || (data.communicationHistory is list && data.communicationHistory.size() <= 50))
+        && validOptStr(data, 'createdAt', 64);
+    }
+
+    function isValidAcademicYear(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'name', 'startDate', 'endDate', 'status'])
+        && data.keys().hasOnly(['schoolId', 'name', 'startDate', 'endDate', 'status', 'terms', 'createdAt'])
+        && validStr(data.name, 1, 60)
+        && validStr(data.startDate, 1, 30)
+        && validStr(data.endDate, 1, 30)
+        && data.status in ['Active', 'Upcoming', 'Archived']
+        && (!('terms' in data) || (data.terms is list && data.terms.size() <= 10))
+        && validOptStr(data, 'createdAt', 64);
+    }
+
+    function isValidSchoolClass(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'grade', 'className', 'capacity'])
+        && data.keys().hasOnly(['schoolId', 'grade', 'className', 'section', 'classTeacherId', 'classTeacherName', 'room', 'capacity', 'academicYear'])
+        && validStr(data.grade, 1, 40)
+        && validStr(data.className, 1, 60)
+        && validOptStr(data, 'section', 60)
+        && validOptStr(data, 'classTeacherId', 128)
+        && validOptStr(data, 'classTeacherName', 160)
+        && validOptStr(data, 'room', 60)
+        && data.capacity is number && data.capacity >= 1 && data.capacity <= 200
+        && validOptStr(data, 'academicYear', 40);
+    }
+
+    function isValidSubject(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'code', 'name', 'category'])
+        && data.keys().hasOnly(['schoolId', 'code', 'name', 'category', 'grades', 'assignedTeachers'])
+        && validStr(data.code, 1, 30)
+        && validStr(data.name, 1, 120)
+        && validStr(data.category, 1, 60)
+        && (!('grades' in data) || validStrList(data.grades, 20))
+        && (!('assignedTeachers' in data) || validStrList(data.assignedTeachers, 30));
+    }
+
+    function isValidStudentAttendance(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'studentId', 'date', 'session', 'status'])
+        && data.keys().hasOnly(['schoolId', 'studentId', 'admissionNumber', 'studentName', 'grade', 'className', 'date', 'session', 'status', 'source', 'scanJobId', 'markedBy', 'correctionReason', 'updatedAt'])
+        && validStr(data.studentId, 1, 128)
+        && validOptStr(data, 'admissionNumber', 40)
+        && validOptStr(data, 'studentName', 160)
+        && validOptStr(data, 'grade', 40)
+        && validOptStr(data, 'className', 40)
+        && validStr(data.date, 4, 30)
+        && data.session in ['Morning', 'Full Day', 'Afternoon']
+        && data.status in ['Present', 'Absent', 'Late', 'Excused']
+        && (!('source' in data) || data.source in ['Manual', 'AI_Scanner'])
+        && validOptStr(data, 'scanJobId', 128)
+        && validOptStr(data, 'markedBy', 160)
+        && validOptStr(data, 'correctionReason', 300)
+        && validOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidEmployeeAttendance(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'employeeId', 'employeeType', 'date', 'status'])
+        && data.keys().hasOnly(['schoolId', 'employeeId', 'employeeType', 'employeeName', 'date', 'status', 'markedBy'])
+        && validStr(data.employeeId, 1, 128)
+        && data.employeeType in ['Teacher', 'Staff']
+        && validOptStr(data, 'employeeName', 160)
+        && validStr(data.date, 4, 30)
+        && data.status in ['Present', 'Absent', 'Late', 'Leave']
+        && validOptStr(data, 'markedBy', 160);
+    }
+
+    function isValidExamination(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'title', 'examType', 'grade', 'maxMarks', 'status'])
+        && data.keys().hasOnly(['schoolId', 'title', 'examType', 'academicYear', 'term', 'grade', 'className', 'subjects', 'maxMarks', 'examDate', 'status', 'aiSummary', 'createdAt'])
+        && validStr(data.title, 1, 160)
+        && validStr(data.examType, 1, 60)
+        && validOptStr(data, 'academicYear', 40)
+        && validOptStr(data, 'term', 40)
+        && validStr(data.grade, 1, 40)
+        && validOptStr(data, 'className', 40)
+        && (!('subjects' in data) || validStrList(data.subjects, 30))
+        && data.maxMarks is number && data.maxMarks >= 1 && data.maxMarks <= 1000
+        && validOptStr(data, 'examDate', 30)
+        && data.status in ['Scheduled', 'Marks Entry', 'Published']
+        && validOptStr(data, 'aiSummary', 5000)
+        && validOptStr(data, 'createdAt', 64);
+    }
+
+    function isValidExaminationResult(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'examId', 'studentId', 'subject', 'marksObtained', 'maxMarks'])
+        && data.keys().hasOnly(['schoolId', 'examId', 'examTitle', 'academicYear', 'term', 'studentId', 'admissionNumber', 'studentName', 'grade', 'className', 'subject', 'marksObtained', 'maxMarks', 'isAbsent', 'gradeLetter', 'remarks', 'source', 'scanJobId', 'verifiedBy', 'updatedAt'])
+        && validStr(data.examId, 1, 128)
+        && validOptStr(data, 'examTitle', 160)
+        && validOptStr(data, 'academicYear', 40)
+        && validOptStr(data, 'term', 40)
+        && validStr(data.studentId, 1, 128)
+        && validOptStr(data, 'admissionNumber', 40)
+        && validOptStr(data, 'studentName', 160)
+        && validOptStr(data, 'grade', 40)
+        && validOptStr(data, 'className', 40)
+        && validStr(data.subject, 1, 120)
+        && data.marksObtained is number && data.marksObtained >= 0 && data.marksObtained <= 1000
+        && data.maxMarks is number && data.maxMarks >= 1 && data.maxMarks <= 1000
+        && (!('isAbsent' in data) || data.isAbsent is bool)
+        && validOptStr(data, 'gradeLetter', 10)
+        && validOptStr(data, 'remarks', 300)
+        && (!('source' in data) || data.source in ['Manual', 'AI_Handwritten', 'AI_Printed'])
+        && validOptStr(data, 'scanJobId', 128)
+        && validOptStr(data, 'verifiedBy', 160)
+        && validOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidDocumentUpload(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'documentName', 'mode', 'uploadedBy', 'status'])
+        && data.keys().hasOnly(['schoolId', 'documentName', 'mode', 'academicYear', 'term', 'examId', 'subject', 'maxMarks', 'grade', 'className', 'targetDateOrExam', 'uploadedBy', 'uploadedByUid', 'status', 'totalRecords', 'correctionsCount', 'extractedRows', 'previewThumbnail', 'processedPreviewThumbnail', 'layoutSummary', 'draftSavedAt', 'verifiedBy', 'approvedBy', 'approvedAt', 'createdAt'])
+        && validStr(data.documentName, 1, 200)
+        && data.mode in ['handwritten_attendance', 'handwritten_marks', 'printed_marks']
+        && validOptStr(data, 'academicYear', 40)
+        && validOptStr(data, 'term', 40)
+        && validOptStr(data, 'examId', 128)
+        && validOptStr(data, 'subject', 120)
+        && validOptNum(data, 'maxMarks', 1, 1000)
+        && validOptStr(data, 'grade', 40)
+        && validOptStr(data, 'className', 40)
+        && validOptStr(data, 'targetDateOrExam', 160)
+        && validStr(data.uploadedBy, 1, 160)
+        && validOptStr(data, 'uploadedByUid', 128)
+        && data.status in ['Uploaded', 'Processing', 'Extracted', 'Needs Review', 'Draft', 'Verified', 'Approved', 'Saved', 'Failed']
+        && validOptNum(data, 'totalRecords', 0, 500)
+        && validOptNum(data, 'correctionsCount', 0, 500)
+        && (!('extractedRows' in data) || (data.extractedRows is list && data.extractedRows.size() <= 150))
+        && validOptStr(data, 'previewThumbnail', 350000)
+        && validOptStr(data, 'processedPreviewThumbnail', 350000)
+        && validOptStr(data, 'layoutSummary', 1000)
+        && validOptStr(data, 'draftSavedAt', 64)
+        && validOptStr(data, 'verifiedBy', 160)
+        && validOptStr(data, 'approvedBy', 160)
+        && validOptStr(data, 'approvedAt', 64)
+        && validOptStr(data, 'createdAt', 64);
+    }
+
+    function isValidTimetableSlot(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'className', 'dayOfWeek', 'period'])
+        && data.keys().hasOnly(['schoolId', 'grade', 'className', 'dayOfWeek', 'period', 'startTime', 'endTime', 'subject', 'teacherId', 'teacherName', 'room', 'isBreak'])
+        && validOptStr(data, 'grade', 40)
+        && validStr(data.className, 1, 40)
+        && validStr(data.dayOfWeek, 1, 20)
+        && data.period is number && data.period >= 1 && data.period <= 15
+        && validOptStr(data, 'startTime', 20)
+        && validOptStr(data, 'endTime', 20)
+        && validOptStr(data, 'subject', 120)
+        && validOptStr(data, 'teacherId', 128)
+        && validOptStr(data, 'teacherName', 160)
+        && validOptStr(data, 'room', 60)
+        && (!('isBreak' in data) || data.isBreak is bool);
+    }
+
+    function isValidHomework(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'title', 'className', 'subject', 'dueDate'])
+        && data.keys().hasOnly(['schoolId', 'title', 'grade', 'className', 'subject', 'dueDate', 'instructions', 'attachmentName', 'teacherName', 'submissions', 'createdAt'])
+        && validStr(data.title, 1, 200)
+        && validOptStr(data, 'grade', 40)
+        && validStr(data.className, 1, 40)
+        && validStr(data.subject, 1, 120)
+        && validStr(data.dueDate, 1, 30)
+        && validOptStr(data, 'instructions', 2000)
+        && validOptStr(data, 'attachmentName', 200)
+        && validOptStr(data, 'teacherName', 160)
+        && (!('submissions' in data) || (data.submissions is list && data.submissions.size() <= 100))
+        && validOptStr(data, 'createdAt', 64);
+    }
+
+    function isValidFeeStructure(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'category', 'grade', 'amountLkr'])
+        && data.keys().hasOnly(['schoolId', 'category', 'grade', 'amountLkr', 'frequency', 'dueDate'])
+        && validStr(data.category, 1, 120)
+        && validStr(data.grade, 1, 40)
+        && data.amountLkr is number && data.amountLkr >= 0 && data.amountLkr <= 10000000
+        && validOptStr(data, 'frequency', 40)
+        && validOptStr(data, 'dueDate', 30);
+    }
+
+    function isValidStudentFee(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'studentId', 'category', 'amountLkr', 'status'])
+        && data.keys().hasOnly(['schoolId', 'studentId', 'admissionNumber', 'studentName', 'className', 'category', 'amountLkr', 'discountLkr', 'paidLkr', 'dueDate', 'status', 'createdAt'])
+        && validStr(data.studentId, 1, 128)
+        && validOptStr(data, 'admissionNumber', 40)
+        && validOptStr(data, 'studentName', 160)
+        && validOptStr(data, 'className', 40)
+        && validStr(data.category, 1, 120)
+        && data.amountLkr is number && data.amountLkr >= 0 && data.amountLkr <= 10000000
+        && validOptNum(data, 'discountLkr', 0, 10000000)
+        && validOptNum(data, 'paidLkr', 0, 10000000)
+        && validOptStr(data, 'dueDate', 30)
+        && data.status in ['Unpaid', 'Partial', 'Paid', 'Waived']
+        && validOptStr(data, 'createdAt', 64);
+    }
+
+    function isValidPayment(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'receiptNumber', 'studentId', 'amountLkr', 'method', 'paidDate'])
+        && data.keys().hasOnly(['schoolId', 'receiptNumber', 'studentFeeId', 'studentId', 'admissionNumber', 'studentName', 'category', 'amountLkr', 'method', 'reference', 'paidDate', 'collectedBy', 'createdAt'])
+        && validStr(data.receiptNumber, 1, 60)
+        && validOptStr(data, 'studentFeeId', 128)
+        && validStr(data.studentId, 1, 128)
+        && validOptStr(data, 'admissionNumber', 40)
+        && validOptStr(data, 'studentName', 160)
+        && validOptStr(data, 'category', 120)
+        && data.amountLkr is number && data.amountLkr > 0 && data.amountLkr <= 10000000
+        && data.method in ['Cash', 'Bank Transfer', 'Card', 'Cheque']
+        && validOptStr(data, 'reference', 120)
+        && validStr(data.paidDate, 1, 30)
+        && validOptStr(data, 'collectedBy', 160)
+        && validOptStr(data, 'createdAt', 64);
+    }
+
+    function isValidLibraryBook(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'bookCode', 'title', 'author', 'totalCopies', 'availableCopies'])
+        && data.keys().hasOnly(['schoolId', 'bookCode', 'isbn', 'title', 'author', 'publisher', 'category', 'totalCopies', 'availableCopies'])
+        && validStr(data.bookCode, 1, 40)
+        && validOptStr(data, 'isbn', 40)
+        && validStr(data.title, 1, 200)
+        && validStr(data.author, 1, 160)
+        && validOptStr(data, 'publisher', 160)
+        && validOptStr(data, 'category', 80)
+        && data.totalCopies is number && data.totalCopies >= 0 && data.totalCopies <= 5000
+        && data.availableCopies is number && data.availableCopies >= 0 && data.availableCopies <= 5000;
+    }
+
+    function isValidBookTransaction(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'bookId', 'borrowerName', 'borrowDate', 'dueDate', 'status'])
+        && data.keys().hasOnly(['schoolId', 'bookId', 'bookTitle', 'borrowerId', 'borrowerName', 'borrowDate', 'dueDate', 'returnDate', 'status'])
+        && validStr(data.bookId, 1, 128)
+        && validOptStr(data, 'bookTitle', 200)
+        && validOptStr(data, 'borrowerId', 128)
+        && validStr(data.borrowerName, 1, 160)
+        && validStr(data.borrowDate, 1, 30)
+        && validStr(data.dueDate, 1, 30)
+        && validOptStr(data, 'returnDate', 30)
+        && data.status in ['Borrowed', 'Returned', 'Overdue'];
+    }
+
+    function isValidAchievement(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'studentName', 'title', 'category', 'date'])
+        && data.keys().hasOnly(['schoolId', 'studentId', 'studentName', 'className', 'title', 'category', 'date', 'description', 'imageUrl'])
+        && validOptStr(data, 'studentId', 128)
+        && validStr(data.studentName, 1, 160)
+        && validOptStr(data, 'className', 40)
+        && validStr(data.title, 1, 200)
+        && data.category in ['Academic', 'Sports', 'Arts', 'Competitions', 'Leadership', 'Other']
+        && validStr(data.date, 1, 30)
+        && validOptStr(data, 'description', 1000)
+        && validOptStr(data, 'imageUrl', 300000);
+    }
+
+    function isValidSchoolEvent(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'title', 'category', 'date'])
+        && data.keys().hasOnly(['schoolId', 'title', 'category', 'date', 'endDate', 'time', 'location', 'description'])
+        && validStr(data.title, 1, 200)
+        && data.category in ['School Event', 'Examination', 'Holiday', 'Meeting', 'Sports', 'Announcement']
+        && validStr(data.date, 1, 30)
+        && validOptStr(data, 'endDate', 30)
+        && validOptStr(data, 'time', 40)
+        && validOptStr(data, 'location', 160)
+        && validOptStr(data, 'description', 1000);
+    }
+
+    function isValidTransportVehicle(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'registrationNumber', 'driverName', 'driverPhone'])
+        && data.keys().hasOnly(['schoolId', 'registrationNumber', 'vehicleModel', 'capacity', 'driverName', 'driverPhone', 'emergencyContact', 'status'])
+        && validStr(data.registrationNumber, 1, 40)
+        && validOptStr(data, 'vehicleModel', 100)
+        && validOptNum(data, 'capacity', 1, 200)
+        && validStr(data.driverName, 1, 160)
+        && validStr(data.driverPhone, 1, 40)
+        && validOptStr(data, 'emergencyContact', 100)
+        && (!('status' in data) || data.status in ['Active', 'Maintenance', 'Inactive']);
+    }
+
+    function isValidTransportRoute(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'routeName'])
+        && data.keys().hasOnly(['schoolId', 'routeName', 'vehicleId', 'vehicleReg', 'stops', 'assignedStudents'])
+        && validStr(data.routeName, 1, 160)
+        && validOptStr(data, 'vehicleId', 128)
+        && validOptStr(data, 'vehicleReg', 40)
+        && (!('stops' in data) || validStrList(data.stops, 40))
+        && (!('assignedStudents' in data) || validStrList(data.assignedStudents, 120));
+    }
+
+    function isValidSchoolDocument(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'title', 'category', 'fileName', 'accessLevel'])
+        && data.keys().hasOnly(['schoolId', 'title', 'category', 'relatedEntityName', 'fileName', 'mimeType', 'accessLevel', 'fileDataUrl', 'uploadedBy', 'createdAt'])
+        && validStr(data.title, 1, 200)
+        && data.category in ['Student', 'Teacher', 'Staff', 'Certificate', 'Admission', 'School']
+        && validOptStr(data, 'relatedEntityName', 160)
+        && validStr(data.fileName, 1, 200)
+        && validOptStr(data, 'mimeType', 80)
+        && data.accessLevel in ['Admins Only', 'Staff', 'Teachers']
+        && validOptStr(data, 'fileDataUrl', 350000)
+        && validOptStr(data, 'uploadedBy', 160)
+        && validOptStr(data, 'createdAt', 64);
+    }
+
+    function isValidNotification(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'title', 'category', 'message', 'isRead'])
+        && data.keys().hasOnly(['schoolId', 'title', 'category', 'message', 'isRead', 'createdBy', 'createdAt'])
+        && validStr(data.title, 1, 200)
+        && data.category in ['Admissions', 'Attendance', 'Examinations', 'Events', 'Fee Reminders', 'Announcements']
+        && validStr(data.message, 1, 1000)
+        && data.isRead is bool
+        && validOptStr(data, 'createdBy', 160)
+        && validOptStr(data, 'createdAt', 64);
+    }
+
+    function isValidAuditLog(data) {
+      return isSchoolDoc(data)
+        && data.keys().hasAll(['schoolId', 'actorUid', 'action', 'module', 'timestamp'])
+        && data.keys().hasOnly(['schoolId', 'actorUid', 'actorName', 'actorEmail', 'action', 'module', 'targetId', 'details', 'timestamp'])
+        && data.actorUid == request.auth.uid
+        && validOptStr(data, 'actorName', 160)
+        && validOptStr(data, 'actorEmail', 160)
+        && validStr(data.action, 1, 120)
+        && validStr(data.module, 1, 80)
+        && validOptStr(data, 'targetId', 128)
+        && validOptStr(data, 'details', 500)
+        && validStr(data.timestamp, 1, 64);
+    }
+
+    // Connection test document
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // Users & Roles (PII isolated & role escalation blocked)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && existing().uid == request.auth.uid);
+      allow create: if isValidId(userId) && isVerifiedEmail() && isValidUser(incoming()) && (
+        isAdmin() ||
+        (request.auth.uid == userId && incoming().uid == request.auth.uid && incoming().role == 'Teacher' && incoming().status == 'Pending')
+      );
+      allow update: if isValidId(userId) && isVerifiedEmail() && isValidUser(incoming()) && (
+        isAdmin() ||
+        (request.auth.uid == userId
+          && incoming().uid == existing().uid
+          && incoming().role == existing().role
+          && incoming().status == existing().status
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']))
+      );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /roles/{roleId} {
+      allow get: if isValidId(roleId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(roleId) && isAdmin() && isValidRolePermission(incoming());
+      allow delete: if isValidId(roleId) && isAdmin();
+    }
+
+    match /school_settings/{settingId} {
+      allow get: if isValidId(settingId) && isSignedIn();
+      allow list: if isBootstrappedAdmin();
+      allow create, update: if isValidId(settingId) && isAdmin() && isValidSchoolSettings(incoming());
+      allow delete: if false;
+    }
+
+    match /theme_settings/{themeId} {
+      allow get: if isValidId(themeId) && isSignedIn();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(themeId) && isActiveSchoolUser() && isValidThemeSettings(incoming());
+      allow delete: if isValidId(themeId) && isAdmin();
+    }
+
+    match /user_preferences/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && request.auth.uid == userId;
+      allow list: if isSignedIn() && existing().uid == request.auth.uid;
+      allow create, update: if isValidId(userId) && isVerifiedEmail() && request.auth.uid == userId && incoming().uid == request.auth.uid && isValidUserPreference(incoming());
+      allow delete: if isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Core Academic & People Collections
+    match /academic_years/{yearId} {
+      allow get: if isValidId(yearId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(yearId) && isAcademicLeader() && isValidAcademicYear(incoming());
+      allow delete: if isValidId(yearId) && isAdmin();
+    }
+
+    match /classes/{classId} {
+      allow get: if isValidId(classId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(classId) && isAcademicLeader() && isValidSchoolClass(incoming());
+      allow delete: if isValidId(classId) && isAdmin();
+    }
+
+    match /subjects/{subjectId} {
+      allow get: if isValidId(subjectId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(subjectId) && isAcademicLeader() && isValidSubject(incoming());
+      allow delete: if isValidId(subjectId) && isAdmin();
+    }
+
+    match /students/{studentId} {
+      allow get: if isValidId(studentId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(studentId) && isActiveSchoolUser() && isValidStudent(incoming());
+      allow delete: if isValidId(studentId) && isAdmin();
+    }
+
+    match /teachers/{teacherId} {
+      allow get: if isValidId(teacherId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(teacherId) && isAcademicLeader() && isValidTeacher(incoming());
+      allow delete: if isValidId(teacherId) && isAdmin();
+    }
+
+    match /staff/{staffId} {
+      allow get: if isValidId(staffId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(staffId) && isAdmin() && isValidStaff(incoming());
+      allow delete: if isValidId(staffId) && isAdmin();
+    }
+
+    match /parents/{parentId} {
+      allow get: if isValidId(parentId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(parentId) && isActiveSchoolUser() && isValidParent(incoming());
+      allow delete: if isValidId(parentId) && isAdmin();
+    }
+
+    // Attendance & Examinations
+    match /student_attendance/{attendanceId} {
+      allow get: if isValidId(attendanceId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(attendanceId) && isActiveSchoolUser() && isValidStudentAttendance(incoming());
+      allow delete: if isValidId(attendanceId) && isAdmin();
+    }
+
+    match /employee_attendance/{attendanceId} {
+      allow get: if isValidId(attendanceId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(attendanceId) && isAcademicLeader() && isValidEmployeeAttendance(incoming());
+      allow delete: if isValidId(attendanceId) && isAdmin();
+    }
+
+    match /examinations/{examId} {
+      allow get: if isValidId(examId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(examId) && isActiveSchoolUser() && isValidExamination(incoming());
+      allow delete: if isValidId(examId) && isAdmin();
+    }
+
+    match /examination_results/{resultId} {
+      allow get: if isValidId(resultId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(resultId) && isActiveSchoolUser() && isValidExaminationResult(incoming());
+      allow delete: if isValidId(resultId) && isAdmin();
+    }
+
+    // AI Document Scanner Uploads (Terminal status locking when Saved except Admin)
+    match /document_uploads/{uploadId} {
+      allow get: if isValidId(uploadId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create: if isValidId(uploadId) && isActiveSchoolUser() && isValidDocumentUpload(incoming());
+      allow update: if isValidId(uploadId) && isActiveSchoolUser() && isValidDocumentUpload(incoming()) && (
+        isAdmin() || existing().status != 'Saved'
+      );
+      allow delete: if isValidId(uploadId) && isAdmin();
+    }
+
+    // Operations: Timetable, Homework, Fees, Library, Achievements, Events, Transport, Documents, Notifications
+    match /timetables/{slotId} {
+      allow get: if isValidId(slotId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(slotId) && isAcademicLeader() && isValidTimetableSlot(incoming());
+      allow delete: if isValidId(slotId) && isAcademicLeader();
+    }
+
+    match /homework/{homeworkId} {
+      allow get: if isValidId(homeworkId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(homeworkId) && isActiveSchoolUser() && isValidHomework(incoming());
+      allow delete: if isValidId(homeworkId) && isAcademicLeader();
+    }
+
+    match /fee_structures/{structureId} {
+      allow get: if isValidId(structureId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(structureId) && isAccountant() && isValidFeeStructure(incoming());
+      allow delete: if isValidId(structureId) && isAdmin();
+    }
+
+    match /student_fees/{feeId} {
+      allow get: if isValidId(feeId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(feeId) && isAccountant() && isValidStudentFee(incoming());
+      allow delete: if isValidId(feeId) && isAdmin();
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(paymentId) && isAccountant() && isValidPayment(incoming());
+      allow delete: if isValidId(paymentId) && isAdmin();
+    }
+
+    match /library_books/{bookId} {
+      allow get: if isValidId(bookId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(bookId) && isLibrarian() && isValidLibraryBook(incoming());
+      allow delete: if isValidId(bookId) && isAdmin();
+    }
+
+    match /book_transactions/{transactionId} {
+      allow get: if isValidId(transactionId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(transactionId) && isLibrarian() && isValidBookTransaction(incoming());
+      allow delete: if isValidId(transactionId) && isAdmin();
+    }
+
+    match /achievements/{achievementId} {
+      allow get: if isValidId(achievementId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(achievementId) && isActiveSchoolUser() && isValidAchievement(incoming());
+      allow delete: if isValidId(achievementId) && isAcademicLeader();
+    }
+
+    match /school_events/{eventId} {
+      allow get: if isValidId(eventId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(eventId) && isActiveSchoolUser() && isValidSchoolEvent(incoming());
+      allow delete: if isValidId(eventId) && isAcademicLeader();
+    }
+
+    match /transport_vehicles/{vehicleId} {
+      allow get: if isValidId(vehicleId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(vehicleId) && isAdmin() && isValidTransportVehicle(incoming());
+      allow delete: if isValidId(vehicleId) && isAdmin();
+    }
+
+    match /transport_routes/{routeId} {
+      allow get: if isValidId(routeId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(routeId) && isAdmin() && isValidTransportRoute(incoming());
+      allow delete: if isValidId(routeId) && isAdmin();
+    }
+
+    match /documents/{docId} {
+      allow get: if isValidId(docId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(docId) && isActiveSchoolUser() && isValidSchoolDocument(incoming());
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isActiveSchoolUser();
+      allow list: if isVerifiedEmail() && isSchoolDoc(existing());
+      allow create, update: if isValidId(notificationId) && isActiveSchoolUser() && isValidNotification(incoming());
+      allow delete: if isValidId(notificationId) && isAdmin();
+    }
+
+    // Immutable Audit Logs
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && existing().actorUid == request.auth.uid);
+      allow create: if isValidId(logId) && isActiveSchoolUser() && isValidAuditLog(incoming());
+      allow update, delete: if false;
+    }
+  }
+}

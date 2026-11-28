@@ -1,0 +1,6 @@
+{
+  "name": "Al-Furkhan School Management System",
+  "description": "AI-powered school administration, attendance, examination, and document recognition platform for Al-Furkhan Muslim Maha Vidyalaya – Galewela, Sri Lanka.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
